@@ -1,4 +1,5 @@
 #include <boost/ut.hpp>
+#include <limits>
 #include <pqrs/hid/extra/nlohmann_json.hpp>
 
 namespace {
@@ -105,6 +106,41 @@ void string_value_exception_test() {
 void run_nlohmann_json_test() {
   using namespace boost::ut;
   using namespace boost::ut::literals;
+
+  "HID identifiers check their underlying integer ranges"_test = [] {
+    using namespace pqrs::hid;
+    static constexpr auto signed_max = std::numeric_limits<int32_t>::max();
+    static constexpr auto signed_min = std::numeric_limits<int32_t>::min();
+    static constexpr auto unsigned_max = std::numeric_limits<uint64_t>::max();
+
+    auto check_signed = []<class T> {
+      expect(nlohmann::json(signed_max).get<T>() == T(signed_max));
+      expect(nlohmann::json(signed_min).get<T>() == T(signed_min));
+      expect(nlohmann::json(-12.75).get<T>() == T(-12));
+      expect(throws<pqrs::json::unmarshal_error>([] {
+        nlohmann::json(int64_t{signed_max} + 1).get<T>();
+      }));
+      expect(throws<pqrs::json::unmarshal_error>([] {
+        nlohmann::json(int64_t{signed_min} - 1).get<T>();
+      }));
+    };
+    check_signed.operator()<report_id::value_t>();
+    check_signed.operator()<usage::value_t>();
+    check_signed.operator()<usage_page::value_t>();
+
+    auto check_unsigned = []<class T> {
+      expect(nlohmann::json(unsigned_max).get<T>() == T(unsigned_max));
+      expect(throws<pqrs::json::unmarshal_error>([] {
+        nlohmann::json(-1).get<T>();
+      }));
+      expect(throws<pqrs::json::unmarshal_error>([] {
+        nlohmann::json(0x1p64).get<T>();
+      }));
+    };
+    check_unsigned.operator()<country_code::value_t>();
+    check_unsigned.operator()<product_id::value_t>();
+    check_unsigned.operator()<vendor_id::value_t>();
+  };
 
   "nlohmann_json"_test = [] {
     uint64_t u64 = 13835058055282163712ull; // 2^63 + 2^62

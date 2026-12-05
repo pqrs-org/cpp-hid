@@ -8,6 +8,48 @@ inline void run_report_descriptor_test() {
   using namespace boost::ut;
   using namespace boost::ut::literals;
 
+  "report_descriptor limits the total collection paths retained by fields"_test = [] {
+    using namespace pqrs::hid::report_descriptor;
+    constexpr size_t collection_depth = 64;
+    constexpr size_t field_count = 1024;
+    std::vector<uint8_t> bytes{
+        0x05, 0x01, // Usage Page (Generic Desktop)
+        0x09, 0x02, // Usage (Mouse)
+        0xa1, 0x01, // Collection (Application)
+    };
+    for (size_t depth = 1; depth < collection_depth; ++depth) {
+      bytes.insert(bytes.end(), {0x09, 0x01, 0xa1, 0x00}); // Pointer (Physical Collection)
+    }
+    bytes.insert(bytes.end(), {
+                                  0x15, 0x00, // Logical Minimum (0)
+                                  0x25, 0x01, // Logical Maximum (1)
+                                  0x75, 0x01, // Report Size (1 bit)
+                                  0x95, 0x01, // Report Count (1)
+                              });
+    for (size_t field = 0; field < field_count; ++field) {
+      bytes.insert(bytes.end(), {0x81, 0x01}); // Input (Constant)
+    }
+    const auto extra_field_offset = bytes.size();
+    bytes.insert(bytes.end(), collection_depth, 0xc0); // End Collection
+
+    const auto at_limit = parse(bytes, validation_mode::strict);
+    if (expect(at_limit.has_value())) {
+      const auto& fields = at_limit->get_descriptor().get_report_fields();
+      if (expect(fields.size() == field_count)) {
+        expect(fields.back().get_collection_path().size() == collection_depth);
+      }
+    }
+
+    bytes.insert(bytes.begin() + extra_field_offset, {0x81, 0x01});
+    for (const auto mode : {validation_mode::strict, validation_mode::permissive}) {
+      const auto over_limit = parse(bytes, mode);
+      if (expect(!over_limit.has_value())) {
+        expect(over_limit.error().get_code() == parse_error_code::collection_path_budget_exceeded);
+        expect(over_limit.error().get_byte_offset() == extra_field_offset);
+      }
+    }
+  };
+
   "report_descriptor real ELECOM descriptor"_test = [] {
     // ELECOM device (056e:00fe). This is an unmodified descriptor captured from
     // the device, with comments added at HID item boundaries. The three constant
